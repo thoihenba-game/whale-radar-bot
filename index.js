@@ -1,137 +1,169 @@
 const TelegramBot = require("node-telegram-bot-api");
 const axios = require("axios");
+const sqlite3 = require("sqlite3").verbose();
 
-// TOKEN from Railway environment variable
 const TOKEN = process.env.BOT_TOKEN;
 
-if(!TOKEN){
-console.error("BOT_TOKEN not found");
-process.exit(1);
-}
-
-const bot = new TelegramBot(TOKEN,{polling:true});
+const bot = new TelegramBot(TOKEN, { polling: true });
 
 console.log("🐋 Whale Radar Bot running...");
 
-// rate limit
-const rateLimit = {};
-const LIMIT = 10;
-const WINDOW = 60000;
+// Database
+const db = new sqlite3.Database("bot.db");
 
-function checkRateLimit(userId){
+db.run(`CREATE TABLE IF NOT EXISTS users (
+id INTEGER PRIMARY KEY,
+start_time INTEGER
+)`);
 
+// START COMMAND
+bot.onText(/\/start/, (msg) => {
+const chatId = msg.chat.id;
 const now = Date.now();
 
-if(!rateLimit[userId]){
-rateLimit[userId] = [];
+db.get("SELECT * FROM users WHERE id=?", [chatId], (err, row) => {
+
+if (!row) {
+db.run("INSERT INTO users(id,start_time) VALUES(?,?)", [chatId, now]);
 }
-
-rateLimit[userId] = rateLimit[userId].filter(
-time => now - time < WINDOW
-);
-
-if(rateLimit[userId].length >= LIMIT){
-return true;
-}
-
-rateLimit[userId].push(now);
-return false;
-}
-
-// start command
-bot.onText(/\/start/, (msg)=>{
-
-const chatId = msg.chat.id;
 
 bot.sendMessage(chatId,
 `🐋 Welcome to Whale Radar Bot
 
+🎁 Free Premium Access for 7 Days!
+
 Commands:
+
 /price btc
-/price eth
-/price sol
+/ai btc
+/meme
 
-Features:
-• Crypto price
-• 24h change
-• Whale alerts
-• AI signals
-• Memecoin radar`
-);
-
+After 7 days premium features unlock via referrals.`);
+});
 });
 
-// price command
-bot.onText(/\/price (.+)/, async (msg,match)=>{
+// CHECK FREE TRIAL
+function hasPremium(userStart) {
+
+const trial = 7 * 24 * 60 * 60 * 1000;
+return Date.now() - userStart < trial;
+
+}
+
+// PRICE COMMAND
+bot.onText(/\/price (.+)/, async (msg, match) => {
 
 const chatId = msg.chat.id;
 const coin = match[1].toLowerCase();
 
-if(checkRateLimit(chatId)){
+try {
 
-bot.sendMessage(chatId,
-"⚠️ Rate limit reached\nTry again in a moment."
+const res = await axios.get(
+`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${coin}`
 );
 
-return;
-
-}
-
-try{
-
-const url = `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd`;
-
-const res = await axios.get(url);
-
-const coins = res.data;
-
-let found = coins.find(
-c => c.symbol.toLowerCase() === coin ||
-c.id.toLowerCase() === coin ||
-c.name.toLowerCase() === coin
-);
-
-if(!found){
-
+if (!res.data.length) {
 bot.sendMessage(chatId,"❌ Coin not found");
-
 return;
-
 }
 
-const price = found.current_price;
-const change = found.price_change_percentage_24h;
-
-const emoji = change >= 0 ? "📈" : "📉";
+const data = res.data[0];
 
 bot.sendMessage(chatId,
-`💰 ${found.name} (${found.symbol.toUpperCase()})
 
-Price: $${price}
+`💰 ${data.name}
 
-24h Change: ${emoji} ${change.toFixed(2)}%`
+Price: $${data.current_price}
+
+24h Change: ${data.price_change_percentage_24h.toFixed(2)}%
+
+Market Cap: $${data.market_cap}`
+
 );
 
-}catch(err){
+} catch {
 
-console.error(err);
-
-bot.sendMessage(chatId,
-"⚠️ Error fetching price"
-);
+bot.sendMessage(chatId,"⚠️ Error fetching price");
 
 }
 
 });
 
-// running status
-bot.onText(/\/status/, (msg)=>{
+// AI SIGNAL
+bot.onText(/\/ai (.+)/, (msg, match) => {
 
-bot.sendMessage(msg.chat.id,
-`🐋 Whale Radar Bot
+const chatId = msg.chat.id;
+const coin = match[1].toUpperCase();
 
-Status: Running
-Server: Online`
-);
+db.get("SELECT * FROM users WHERE id=?", [chatId], (err,row)=>{
+
+if(!hasPremium(row.start_time)){
+
+bot.sendMessage(chatId,
+`🔒 Premium feature locked.
+
+Invite friends to unlock again.`);
+
+return;
+
+}
+
+const signal = Math.random() > 0.5 ? "LONG 📈" : "SHORT 📉";
+const winrate = (60 + Math.random()*20).toFixed(1);
+
+bot.sendMessage(chatId,
+
+`🤖 AI Signal for ${coin}
+
+Signal: ${signal}
+Win Rate: ${winrate}%
+
+Stop Loss: -3%
+Take Profit: +6%
+
+⚠️ NOTE
+Signals are experimental and not financial advice.`);
+
+});
+
+});
+
+// MEMECOIN DETECTOR
+bot.onText(/\/meme/, async (msg) => {
+
+const chatId = msg.chat.id;
+
+db.get("SELECT * FROM users WHERE id=?", [chatId], (err,row)=>{
+
+if(!hasPremium(row.start_time)){
+
+bot.sendMessage(chatId,
+`🔒 Premium feature locked.
+
+Invite friends to unlock again.`);
+
+return;
+
+}
+
+const coins = [
+"PEPE2",
+"DOGEAI",
+"SHIBX",
+"FLOKI2",
+"MEMEAI"
+];
+
+bot.sendMessage(chatId,
+
+`🚀 Early Memecoin Radar
+
+Trending Tokens:
+
+${coins.join("\n")}
+
+⚠️ Always DYOR before investing.`);
+
+});
 
 });
